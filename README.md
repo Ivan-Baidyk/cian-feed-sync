@@ -1,19 +1,22 @@
 # cian-feed-sync
 
 Сервис, который периодически читает Google-таблицу и синхронизирует её в PostgreSQL.
-Данные в БД служат единым источником для дальнейшей генерации XML-фидов площадок
-недвижимости (Циан, Яндекс, Авито и др.).
+База служит единым источником данных для XML-фидов площадок недвижимости
+(Циан, Яндекс, Авито и др.).
 
-## Что делает
+## Возможности
 
-- читает лист Google Sheets через отдельный сервис `sheets-proxy`
-  (учётные данные Google в этом приложении не хранятся);
-- нормализует «человеческий» формат ячеек (`12 999 675₽`, `87,1`, `Да `, `5%`);
-- валидирует строки, ошибки пишет в журнал, не роняя весь прогон;
-- идемпотентно пишет в PostgreSQL (upsert по `external_id`, хэш строки — неизменённые пропускаются);
-- запускается по расписанию (по умолчанию каждые 15 минут) и по HTTP;
-- ведёт журнал прогонов, ошибок по строкам и историю изменения цен;
-- опционально пишет статусы синка обратно в лист «Синк».
+- чтение листа Google Sheets через отдельный `sheets-proxy` — учётные данные Google
+  в этом приложении не хранятся;
+- нормализация «человеческих» ячеек: `12 999 675₽`, `87,1`, `Да `, `5%`, `2 очередь`;
+- валидация строк: ошибки не роняют весь прогон, попадают в журнал;
+- идемпотентная запись в PostgreSQL: upsert по `external_id`, неизменённые строки
+  пропускаются по `sha256`;
+- запуск по расписанию (по умолчанию каждые 15 минут) и вручную через HTTP API;
+- журнал прогонов, ошибки по строкам, история изменения цен;
+- полное покрытие листа «Прайс с индикаторами»: цены, надбавки за отделку, акции,
+  особенности квартир, параметры дома (см. [docs/SHEET.md](docs/SHEET.md));
+- опциональная запись статусов синка обратно в лист «Синк».
 
 ## Архитектура
 
@@ -24,44 +27,75 @@ Google Sheets ── HTTPS ──► sheets-proxy ── HTTP ──► cian-syn
                                                       планировщик, API)
 ```
 
-- `sheets-proxy` — отдельный компонент, единственный, у кого есть доступ в Google.
-  Настройка прокси/сервисного аккаунта описана в [docs/PROXY.md](docs/PROXY.md)
-  и в каталоге [deploy/sheets-proxy](deploy/sheets-proxy).
-- `cian-sync` — этот сервис: FastAPI + asyncio-планировщик + psycopg.
+- `sheets-proxy` — единственный компонент с доступом в Google. Настраивается отдельно:
+  [docs/PROXY.md](docs/PROXY.md), примеры — [deploy/sheets-proxy](deploy/sheets-proxy).
+- `cian-sync` — FastAPI + asyncio-планировщик + psycopg.
 
-## Быстрый старт
+## Требования
 
-1. Подготовить PostgreSQL и применить миграции из `sql/` по порядку:
+- Linux-сервер (например, Ubuntu 22.04/24.04), 2 vCPU, 2–4 ГБ RAM, 20 ГБ диска.
+- Docker Engine 24+ и Docker Compose v2.
+- PostgreSQL 16 (схема `cian`), доступный с сервера.
+- Запущенный `sheets-proxy` с доступом к Google и нужной таблице.
 
-   ```bash
-   psql "$DATABASE_URL" -f sql/001_schema.sql
-   psql "$DATABASE_URL" -f sql/002_feed_parity.sql
-   psql "$DATABASE_URL" -f sql/003_relax_checks.sql
-   psql "$DATABASE_URL" -f sql/004_full_sheet_coverage.sql
-   ```
+## Установка одной командой
 
-2. Поднять `sheets-proxy` и настроить доступ к Google — см. [docs/PROXY.md](docs/PROXY.md).
+```bash
+git clone https://github.com/Ivan-Baidyk/cian-feed-sync.git
+cd cian-feed-sync
+./install.sh
+```
 
-3. Скопировать пример маппинга и заполнить своими значениями:
+Установщик:
 
-   ```bash
-   cp app/mapping.example.json app/mapping.json
-   ```
+1. создаёт `.env` из `.env.example` и спрашивает строку подключения к PostgreSQL,
+   ID таблицы, ключ `sheets-proxy`, имя листа, docker-сеть и интервал синка;
+2. генерирует `APP_API_KEY`;
+3. создаёт `app/mapping.json` из шаблона и спрашивает ID/название ЖК и дома,
+   адрес и телефон (можно поправить позже вручную);
+4. применяет миграции `sql/001…004` (через `psql`, а если его нет — через контейнер
+   `postgres:16-alpine`);
+5. создаёт docker-сеть, если её нет;
+6. собирает и запускает `cian-sync`, проверяет `/health` и предлагает сразу
+   выполнить первый синк.
 
-   В `mapping.json` укажите ID ЖК/дома в Циан, название, адрес, телефон отдела продаж
-   и при необходимости поправьте заголовки колонок под свой лист.
+Полезные флаги:
 
-4. Создать `.env` (см. `.env.example`), заполнить `DATABASE_URL`, `SPREADSHEET_ID`,
-   `SHEETS_API_KEY` (ключ самого `sheets-proxy`), `APP_API_KEY`.
+| Флаг | Назначение |
+|---|---|
+| `--non-interactive` | не задавать вопросов, взять готовый `.env` и маппинг |
+| `--skip-migrations` | не применять SQL-миграции |
+| `--no-start` | только подготовить конфигурацию, не запускать контейнер |
 
-5. Запустить:
+Повторный запуск безопасен: существующие `.env` и `mapping.json` не перезаписываются
+(кроме значений, которые вы вводите).
 
-   ```bash
-   docker compose up -d --build
-   curl -s http://127.0.0.1:8010/health
-   curl -s -X POST -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/sync
-   curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
-   ```
+## Ручная установка
+
+```bash
+cp .env.example .env                     # заполнить и chmod 600
+cp app/mapping.example.json app/mapping.json   # указать свои ID/названия/телефон
+
+for f in sql/001_schema.sql sql/002_feed_parity.sql sql/003_relax_checks.sql sql/004_full_sheet_coverage.sql; do
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+done
+
+docker compose up -d --build
+curl -s http://127.0.0.1:8010/health
+curl -s -X POST -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/sync
+curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
+```
+
+## Настройка листа и маппинга
+
+Колонки сопоставляются по заголовкам, а не по номеру. Полный список колонок и
+правила — в [docs/SHEET.md](docs/SHEET.md). Коротко:
+
+- одна строка = один объект; первая строка — заголовки;
+- обязательны `Квартира №`, `Этаж`, `Комнат`, `Площадь, м2`, `Статус`, `Стоимость`;
+- `app/legacy_map.json` (необязателен) — сопоставление «номер квартиры → внешний ID»,
+  иначе ID генерируется по шаблону `{prefix}{номер}` из `external_id`;
+- значения справочников (статусы, отделка, паркинг, материал) задаются в `mapping.json`.
 
 ## Конфигурация
 
@@ -75,18 +109,17 @@ Google Sheets ── HTTPS ──► sheets-proxy ── HTTP ──► cian-syn
 | `APP_API_KEY` | — | ключ для `/sync` и `/runs` |
 | `SYNC_INTERVAL_MINUTES` | `15` | интервал планировщика; `0` — выключить |
 | `SYNC_ON_START` | `1` | прогнать синк сразу после старта |
-| `MAX_ERRORS_RATIO` | `0.2` | доля ошибок, после которой прогон считается `failed` |
+| `MAX_ERRORS_RATIO` | `0.2` | доля ошибок, после которой прогон `failed` |
 | `REQUEST_TIMEOUT` | `60` | таймаут запросов |
-
-Секреты и рабочие настройки в репозиторий не коммитятся (см. `.gitignore`):
-`.env`, `app/mapping.json`, `app/legacy_map.json`, `secrets/`.
+| `SHARED_NETWORK` | `global-proxy-network` | общая docker-сеть с `sheets-proxy` |
+| `APP_PORT` | `8010` | локальный порт API (только 127.0.0.1) |
 
 ## API
 
 | Метод | Путь | Описание |
 |---|---|---|
-| GET | `/health` | состояние БД, прокси и планировщика, последний прогон |
-| POST | `/sync` | запустить синк (заголовок `X-API-Key`), `?writeback=true` — записать статусы в лист |
+| GET | `/health` | состояние БД, прокси, планировщика; последний прогон |
+| POST | `/sync` | запустить синк (`X-API-Key`); `?writeback=true` — записать статусы в лист «Синк» |
 | GET | `/runs?limit=20` | журнал прогонов |
 
 ## Как устроен прогон
@@ -98,6 +131,42 @@ Google Sheets ── HTTPS ──► sheets-proxy ── HTTP ──► cian-syn
 5. Если хэш в `sheet_row_map` не изменился — строка пропускается.
 6. Иначе upsert объекта, цен, особенностей и параметров дома.
 7. Ошибки строк — в `sync_row_errors`, статус прогона `partial`/`failed`.
+
+## Обновление
+
+```bash
+git pull
+./install.sh --non-interactive
+```
+
+Миграции применяются повторно (идемпотентны), контейнер пересобирается.
+Если менялись SQL-файлы — установщик применит их при запуске.
+
+## Диагностика
+
+| Симптом | Что смотреть |
+|---|---|
+| `/health` → `sheets_proxy: false` | запущен ли `sheets-proxy`, та же ли docker-сеть, верный `SHEETS_PROXY_URL` |
+| прогон `failed` с ошибкой `sheets-proxy 401` | `SHEETS_API_KEY` не совпадает с `API_KEY` в `sheets-proxy` |
+| прогон `failed` с `Ответ ... 403` | таблица не расшарена сервисному аккаунту или неверный `SPREADSHEET_ID` |
+| прогон `partial` | смотрите `sync_row_errors` в БД или `/runs` |
+| контейнер не стартует | `docker compose logs cian-sync`; проверьте `.env` |
+| БД недоступна | `DATABASE_URL`; внутри контейнера хост БД — `host.docker.internal` |
+
+Проверить синк из контейнера вручную:
+
+```bash
+docker compose logs --tail=50 cian-sync
+psql "$DATABASE_URL" -c "select status, rows_read, rows_upserted, rows_failed from cian.sync_runs order by id desc limit 5;"
+```
+
+## Безопасность
+
+- Сервисный аккаунт Google и его ключ — только в `sheets-proxy` (не в git).
+- В этом приложении — только адрес прокси, ключ API и строка подключения к БД.
+- `.env`, `app/mapping.json`, `app/legacy_map.json`, `secrets/` в `.gitignore`.
+- Порт API публикуется только на `127.0.0.1`; наружу его открывать не нужно.
+- Регулярно перевыпускайте ключи сервисного аккаунта и `API_KEY` прокси.
 
 ## Структура
 
@@ -112,28 +181,23 @@ app/
   sync_service.py   сценарий прогона
   sql_emitter.py    генерация идемпотентного SQL (CLI/отладка)
   cli.py            report / load
-  mapping.example.json  шаблон маппинга колонок
-sql/                миграции схемы cian
-tests/              тесты нормализации и валидации
-docs/PROXY.md       как настроить доступ к Google (прокси/VPN)
+  mapping.example.json  шаблон маппинга
+sql/                миграции схемы cian (001–004)
+docs/PROXY.md       настройка доступа к Google (прокси/VPN)
+docs/SHEET.md       структура листа и маппинг колонок
 deploy/sheets-proxy пример compose и .env для sheets-proxy
+install.sh          установщик
+tests/              тесты нормализации и валидации
 ```
 
-## Тесты
+## Разработка и тесты
 
 ```bash
 python -m unittest discover -s tests -t .
 ```
 
-Тесты, требующие CSV-выгрузку листа, пропускаются, если файл не найден.
-Путь можно задать переменной `PRICE_CSV` (по умолчанию `tests/fixtures/price.csv`).
-
-## Безопасность
-
-- Сервисный аккаунт Google и ключи лежат только в `sheets-proxy` (секреты не в git).
-- В этом приложении хранятся только адрес прокси, ключ API и строка подключения к БД.
-- Скрипт Google-таблицы не должен быть публичным: доступ выдаётся сервисному аккаунту.
-- Регулярно перевыпускайте ключи сервисного аккаунта и ключ `API_KEY` прокси.
+Тесты, которым нужна CSV-выгрузка листа, пропускаются, если файла нет.
+Путь задаётся переменной `PRICE_CSV` (по умолчанию `tests/fixtures/price.csv`).
 
 ## Лицензия
 
