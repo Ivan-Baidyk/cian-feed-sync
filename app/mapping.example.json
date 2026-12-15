@@ -1,0 +1,318 @@
+{
+  "source": {
+    "sheet": "Прайс с индикаторами",
+    "header_row": 1
+  },
+  "building": {
+    "jk_name": "Example Residential Complex",
+    "jk_cian_id": 0,
+    "city": "City",
+    "jk_address": "Address",
+    "developer": "",
+    "house_name": "Building 1",
+    "house_cian_id": 0,
+    "address": "Address",
+    "floors_count": null,
+    "material_type": null,
+    "ceiling_height": null,
+    "passenger_lifts": null,
+    "cargo_lifts": null,
+    "parking_type": null,
+    "completion_quarter": null,
+    "completion_year": null,
+    "is_complete": false,
+    "sales_phone": null
+  },
+  "building_columns": {
+    "jk_name": "Название ЖК",
+    "address": "Адрес дома",
+    "house_name": "Название дома",
+    "floors_count": "Количество этажей в здании",
+    "passenger_lifts": "Количество пассажирских лифтов",
+    "cargo_lifts": "Количество грузовых лифтов",
+    "completion": "Срок сдачи: квартал, год",
+    "building_state": "Стадия строительства дома",
+    "parking": "Парковка",
+    "material": "Тип дома",
+    "parking_map": {
+      "Подземная": "underground",
+      "Наземная": "ground",
+      "Многоуровневая": "multilevel",
+      "Открытая": "open",
+      "На крыше": "roof"
+    },
+    "material_map": {
+      "Монолитный": "monolith",
+      "Монолитно-кирпичный": "monolith",
+      "Кирпичный": "brick",
+      "Панельный": "panel",
+      "Блочный": "block",
+      "Деревянный": "wood"
+    }
+  },
+  "external_id": {
+    "prefix": "UNIT-",
+    "pad": 4
+  },
+  "features": {
+    "header": "Особенности квартир"
+  },
+  "columns": [
+    {
+      "header": "Квартира №",
+      "field": "apartment_number",
+      "type": "str",
+      "required": true
+    },
+    {
+      "header": "Площадь, м2",
+      "field": "area_total",
+      "type": "decimal",
+      "required": true
+    },
+    {
+      "header": "Подъезд №",
+      "field": "entrance",
+      "type": "str"
+    },
+    {
+      "header": "Номер на площадке",
+      "field": "position_on_floor",
+      "type": "str"
+    },
+    {
+      "header": "Этаж",
+      "field": "floor",
+      "type": "int",
+      "required": true
+    },
+    {
+      "header": "Вид из окна",
+      "field": "view_from_window",
+      "type": "str"
+    },
+    {
+      "header": "Комнат",
+      "field": "rooms",
+      "type": "int",
+      "required": true
+    },
+    {
+      "header": "Кривой угол",
+      "field": "is_corner",
+      "type": "flag"
+    },
+    {
+      "header": "Балкон/ Лоджия",
+      "field": "balcony_type",
+      "type": "str"
+    },
+    {
+      "header": "Отделка",
+      "field": "decoration",
+      "type": "str",
+      "map": {
+        "без отделки": "none",
+        "предчистовая": "prefinish",
+        "чистовая": "finish",
+        "дизайнерская": "designer"
+      }
+    },
+    {
+      "header": "Гостевой санузел",
+      "field": "has_guest_wc",
+      "type": "flag"
+    },
+    {
+      "header": "Перепланировка",
+      "field": "redevelopment",
+      "type": "str"
+    },
+    {
+      "header": "Напротив лифта",
+      "field": "is_opposite_lift",
+      "type": "flag"
+    },
+    {
+      "header": "Стоимость 1 кв.м.",
+      "field": "base_price_per_sqm",
+      "type": "money"
+    },
+    {
+      "header": "Стоимость",
+      "field": "base_price",
+      "type": "money",
+      "required": true
+    },
+    {
+      "header": "Акция",
+      "field": "promo_text",
+      "type": "str"
+    },
+    {
+      "header": "Акция",
+      "field": "promo_percent",
+      "type": "decimal"
+    },
+    {
+      "header": "Статус",
+      "field": "status",
+      "type": "str",
+      "required": true,
+      "map": {
+        "В продаже": "free",
+        "Бронь": "booked",
+        "Продана": "sold",
+        "2 очередь": "second_phase"
+      }
+    },
+    {
+      "header": "Выгода",
+      "field": "benefit_amount",
+      "type": "money"
+    },
+    {
+      "header": "Акция ипотека",
+      "field": "mortgage_promo_text",
+      "type": "str"
+    },
+    {
+      "header": "Акция ипотека",
+      "field": "mortgage_promo_percent",
+      "type": "decimal"
+    },
+    {
+      "header": "Жилая площадь, м2",
+      "field": "area_living",
+      "type": "decimal"
+    },
+    {
+      "header": "Свободная планировка",
+      "field": "is_free_layout",
+      "type": "flag"
+    },
+    {
+      "header": "Пентхаус",
+      "field": "is_penthouse",
+      "type": "flag"
+    },
+    {
+      "header": "Площадь комнат",
+      "field": "area_rooms_raw",
+      "type": "str"
+    },
+    {
+      "header": "Площадь кухни",
+      "field": "area_kitchen",
+      "type": "decimal"
+    },
+    {
+      "header": "Количество лоджий",
+      "field": "loggias",
+      "type": "int"
+    },
+    {
+      "header": "Количество лоджий",
+      "field": "loggias_raw",
+      "type": "str"
+    },
+    {
+      "header": "Количество балконов",
+      "field": "balconies",
+      "type": "int"
+    },
+    {
+      "header": "Куда выходят окна",
+      "field": "windows_view",
+      "type": "str"
+    },
+    {
+      "header": "Количество раздельных санузлов",
+      "field": "wc_separate",
+      "type": "int"
+    },
+    {
+      "header": "Количество совместных санузлов",
+      "field": "wc_combined",
+      "type": "int"
+    },
+    {
+      "header": "Ипотека",
+      "field": "mortgage_allowed",
+      "type": "presence"
+    },
+    {
+      "header": "Тип продажи",
+      "field": "sale_type_raw",
+      "type": "str"
+    },
+    {
+      "header": "Тип планировки",
+      "field": "layout_type",
+      "type": "str"
+    },
+    {
+      "header": "Номер секции",
+      "field": "section",
+      "type": "str"
+    },
+    {
+      "header": "Площадь балконов / лоджий",
+      "field": "area_balcony",
+      "type": "decimal"
+    },
+    {
+      "header": "Площадь без балконов / лоджий",
+      "field": "area_without_balcony",
+      "type": "decimal"
+    },
+    {
+      "header": "Описание квартиры",
+      "field": "description",
+      "type": "str"
+    },
+    {
+      "header": "Стоимость предчистовой",
+      "field": "finish_surcharge_pre",
+      "type": "money"
+    },
+    {
+      "header": "Стоимость чистовой",
+      "field": "finish_surcharge_full",
+      "type": "money"
+    },
+    {
+      "header": "Цена м с предчистовой",
+      "field": "finish_price_per_sqm_pre",
+      "type": "money"
+    },
+    {
+      "header": "Цена м с чистовой",
+      "field": "finish_price_per_sqm_full",
+      "type": "money"
+    },
+    {
+      "header": "В подарок",
+      "field": "gift",
+      "type": "str"
+    }
+  ],
+  "prices": [
+    {
+      "code": "cash",
+      "header": "Стоимость квартиры",
+      "fallback_header": "Стоимость",
+      "per_sqm_header": "Цена кв. м",
+      "is_base": true
+    },
+    {
+      "code": "mortgage_developer",
+      "header": "Стоимость ипотека",
+      "per_sqm_header": "Цена кв. м ипотека"
+    },
+    {
+      "code": "installment",
+      "header": "Стоимость рассрочка"
+    }
+  ]
+}

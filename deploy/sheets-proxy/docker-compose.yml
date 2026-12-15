@@ -1,0 +1,23 @@
+services:
+  sheets-proxy:
+    build: .
+    container_name: sheets-proxy
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/service_account.json
+      PROXY_URL: ${PROXY_URL:-}
+      API_KEY: ${API_KEY}
+      ALLOWED_SPREADSHEET_IDS: ${ALLOWED_SPREADSHEET_IDS:-}
+      TIMEOUT: ${TIMEOUT:-180}
+    volumes:
+      - ./secrets/service_account.json:/secrets/service_account.json:ro
+    networks:
+      - shared
+
+networks:
+  shared:
+    external: true
+    name: ${SHARED_NETWORK:-global-proxy-network}

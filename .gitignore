@@ -1,0 +1,32 @@
+# секреты и локальные настройки
+.env
+.env.*
+!.env.example
+secrets/
+app/mapping.json
+app/legacy_map.json
+*.pem
+*.key
+*.p12
+
+# выгрузки и рабочие данные
+*.csv
+*.xml
+*.json
+!app/mapping.example.json
+!tests/fixtures/**/*.json
+load.sql
+live_sheet_values.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
