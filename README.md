@@ -53,7 +53,7 @@ cd cian-feed-sync
 2. генерирует `APP_API_KEY`;
 3. создаёт `app/mapping.json` из шаблона и спрашивает ID/название ЖК и дома,
    адрес и телефон (можно поправить позже вручную);
-4. применяет миграции `sql/001…005` (через `psql`, а если его нет — через контейнер
+4. применяет миграции `sql/001…006` (через `psql`, а если его нет — через контейнер
    `postgres:16-alpine`);
 5. создаёт docker-сеть, если её нет;
 6. собирает и запускает `cian-sync`, проверяет `/health` и предлагает сразу
@@ -76,7 +76,7 @@ cd cian-feed-sync
 cp .env.example .env                     # заполнить и chmod 600
 cp app/mapping.example.json app/mapping.json   # указать свои ID/названия/телефон
 
-for f in sql/001_schema.sql sql/002_feed_parity.sql sql/003_relax_checks.sql sql/004_full_sheet_coverage.sql sql/005_feed_source_of_truth.sql; do
+for f in sql/001_schema.sql sql/002_feed_parity.sql sql/003_relax_checks.sql sql/004_full_sheet_coverage.sql sql/005_feed_source_of_truth.sql sql/006_site_data.sql; do
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
 done
 
@@ -182,7 +182,7 @@ app/
   sql_emitter.py    генерация идемпотентного SQL (CLI/отладка)
   cli.py            report / load
   mapping.example.json  шаблон маппинга
-sql/                миграции схемы cian (001–005)
+sql/                миграции схемы cian (001–006)
 docs/PROXY.md       настройка доступа к Google (прокси/VPN)
 docs/SHEET.md       структура листа и маппинг колонок
 deploy/sheets-proxy пример compose и .env для sheets-proxy
