@@ -6,9 +6,10 @@ import json
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 
 from .config import settings
+from .feed_builder import FeedBuildError, build_cian_feed
 from .sheets_client import SheetsClient
 from .sync_service import fetch_rows, run_sync
 
@@ -47,6 +48,12 @@ def _sync_once(triggered_by: str, writeback: bool = False) -> dict:
     return result.as_dict()
 
 
+def _feed_once(triggered_by: str) -> dict:
+    result = build_cian_feed(settings)
+    log.info("feed build (%s): %s", triggered_by, result.as_dict())
+    return result.as_dict()
+
+
 async def _scheduler_loop() -> None:
     interval = settings.sync_interval_minutes * 60
     log.info("scheduler started: every %s min, sync_on_start=%s", settings.sync_interval_minutes, settings.sync_on_start)
@@ -71,6 +78,11 @@ async def _run_scheduled(triggered_by: str) -> None:
             await asyncio.to_thread(_sync_once, triggered_by)
         except Exception:  # noqa: BLE001
             log.exception("sync failed (trigger=%s)", triggered_by)
+        if settings.feed_enabled:
+            try:
+                await asyncio.to_thread(_feed_once, triggered_by)
+            except Exception:  # noqa: BLE001
+                log.exception("feed build failed (trigger=%s)", triggered_by)
 
 
 @asynccontextmanager
@@ -95,6 +107,7 @@ app = FastAPI(title="cian-sync", version="0.2.0", lifespan=_lifespan)
 @app.get("/health")
 def health() -> dict:
     db_ok, last_run = False, None
+    last_feed = None
     try:
         import psycopg
 
@@ -105,6 +118,16 @@ def health() -> dict:
             ).fetchone()
             if row:
                 last_run = {"id": row[0], "status": row[1], "finished_at": str(row[2]), "upserted": row[3], "failed": row[4]}
+            frow = conn.execute(
+                """SELECT id, status, generated_at, objects_count, bytes, sha256, error
+                   FROM cian.feed_exports WHERE target_code = %s ORDER BY id DESC LIMIT 1""",
+                (settings.feed_target_code,),
+            ).fetchone()
+            if frow:
+                last_feed = {
+                    "id": frow[0], "status": frow[1], "generated_at": str(frow[2]),
+                    "objects_count": frow[3], "bytes": frow[4], "sha256": frow[5], "error": frow[6],
+                }
     except Exception as exc:  # noqa: BLE001
         last_run = {"error": str(exc)[:300]}
 
@@ -115,6 +138,21 @@ def health() -> dict:
     except Exception:  # noqa: BLE001
         proxy_ok = False
 
+    feed_file = None
+    try:
+        path = settings.feed_output_path
+        if path.exists():
+            stat = path.stat()
+            from datetime import datetime, timezone
+
+            feed_file = {
+                "path": str(path),
+                "bytes": stat.st_size,
+                "mtime_utc": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+            }
+    except Exception:  # noqa: BLE001
+        feed_file = {"error": "не удалось прочитать файл фида"}
+
     return {
         "status": "ok" if db_ok else "degraded",
         "db": db_ok,
@@ -124,6 +162,13 @@ def health() -> dict:
             "interval_minutes": settings.sync_interval_minutes,
         },
         "last_run": last_run,
+        "feed": {
+            "enabled": settings.feed_enabled,
+            "target_code": settings.feed_target_code,
+            "output_path": str(settings.feed_output_path),
+            "file": feed_file,
+            "last_export": last_feed,
+        },
     }
 
 
@@ -134,7 +179,37 @@ async def sync(x_api_key: str | None = Header(default=None), writeback: bool = F
         raise HTTPException(status_code=409, detail="sync already running")
     async with _in_process_lock:
         result = await asyncio.to_thread(_sync_once, "api", writeback)
+        if settings.feed_enabled:
+            try:
+                result = dict(result)
+                result["feed"] = await asyncio.to_thread(_feed_once, "api")
+            except Exception:  # noqa: BLE001
+                log.exception("feed build failed (trigger=api)")
     return result
+
+
+@app.post("/feed/build")
+async def feed_build(x_api_key: str | None = Header(default=None)) -> dict:
+    _require_key(x_api_key)
+    try:
+        result = await asyncio.to_thread(_feed_once, "api")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)[:500]) from exc
+    if result.get("status") == "locked":
+        raise HTTPException(status_code=409, detail=result.get("error") or "feed build already running")
+    return result
+
+
+@app.get("/feed/preview")
+def feed_preview(x_api_key: str | None = Header(default=None)) -> Response:
+    _require_key(x_api_key)
+    try:
+        result = build_cian_feed(settings, write=False, record=False)
+    except FeedBuildError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:1000]) from exc
+    if result.status != "ok" or not result.xml:
+        raise HTTPException(status_code=400, detail=(result.error or "feed not built")[:1000])
+    return Response(content=result.xml, media_type="application/xml; charset=utf-8")
 
 
 @app.get("/runs")

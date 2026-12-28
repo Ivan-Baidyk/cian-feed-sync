@@ -16,6 +16,8 @@
 - журнал прогонов, ошибки по строкам, история изменения цен;
 - полное покрытие листа «Прайс с индикаторами»: цены, надбавки за отделку, акции,
   особенности квартир, параметры дома (см. [docs/SHEET.md](docs/SHEET.md));
+- автоматическая сборка XML-фида Циан `newBuildingFlatSale` из БД после каждого
+  синка, с проверками и атомарной записью (см. [docs/CIAN_FEED.md](docs/CIAN_FEED.md));
 - опциональная запись статусов синка обратно в лист «Синк».
 
 ## Архитектура
@@ -53,7 +55,7 @@ cd cian-feed-sync
 2. генерирует `APP_API_KEY`;
 3. создаёт `app/mapping.json` из шаблона и спрашивает ID/название ЖК и дома,
    адрес и телефон (можно поправить позже вручную);
-4. применяет миграции `sql/001…007` (через `psql`, а если его нет — через контейнер
+4. применяет миграции `sql/001…008` (через `psql`, а если его нет — через контейнер
    `postgres:16-alpine`);
 5. создаёт docker-сеть, если её нет;
 6. собирает и запускает `cian-sync`, проверяет `/health` и предлагает сразу
@@ -76,7 +78,7 @@ cd cian-feed-sync
 cp .env.example .env                     # заполнить и chmod 600
 cp app/mapping.example.json app/mapping.json   # указать свои ID/названия/телефон
 
-for f in sql/001_schema.sql sql/002_feed_parity.sql sql/003_relax_checks.sql sql/004_full_sheet_coverage.sql sql/005_feed_source_of_truth.sql sql/006_site_data.sql sql/007_sale_types.sql; do
+for f in sql/001_schema.sql sql/002_feed_parity.sql sql/003_relax_checks.sql sql/004_full_sheet_coverage.sql sql/005_feed_source_of_truth.sql sql/006_site_data.sql sql/007_sale_types.sql sql/008_cian_feed.sql; do
   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
 done
 
@@ -113,14 +115,35 @@ curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
 | `REQUEST_TIMEOUT` | `60` | таймаут запросов |
 | `SHARED_NETWORK` | `global-proxy-network` | общая docker-сеть с `sheets-proxy` |
 | `APP_PORT` | `8010` | локальный порт API (только 127.0.0.1) |
+| `FEED_ENABLED` | `0` | собирать XML-фид после синка/по расписанию |
+| `FEED_TARGET_CODE` | `cian` | строка `cian.feed_targets.code` |
+| `FEED_OUTPUT_PATH` | `/srv/feeds/cian/river-house.xml` | путь к публикуемому XML |
+| `FEED_MIN_OBJECTS` | `1` | минимум объектов; пустой/подозрительно маленький фид не публикуется |
+| `FEED_XSD_PATH` | — | необязательный официальный XSD (нужен `lxml`) |
+
+## Сборка XML-фида Циан
+
+При `FEED_ENABLED=1` после каждого синка (и при старте) сервис собирает
+`newBuildingFlatSale` в `FEED_OUTPUT_PATH`. Каталог `/srv/feeds` смонтирован
+в контейнер (см. `docker-compose.yml`). Ручной запуск:
+
+```bash
+curl -s -X POST -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/feed/build
+curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/feed/preview > /tmp/cian.xml
+```
+
+Файл пишется атомарно; объекты без медиа и без замапленного SaleType пропускаются
+с причиной в логе. Полные правила — [docs/CIAN_FEED.md](docs/CIAN_FEED.md).
 
 ## API
 
 | Метод | Путь | Описание |
 |---|---|---|
-| GET | `/health` | состояние БД, прокси, планировщика; последний прогон |
+| GET | `/health` | состояние БД, прокси, планировщика; последний прогон и экспорт фида |
 | POST | `/sync` | запустить синк (`X-API-Key`); `?writeback=true` — записать статусы в лист «Синк» |
 | GET | `/runs?limit=20` | журнал прогонов |
+| POST | `/feed/build` | пересобрать XML-фид Циан (`X-API-Key`) |
+| GET | `/feed/preview` | XML-фид в ответе без записи файла (`X-API-Key`) |
 
 ## Как устроен прогон
 
@@ -131,6 +154,8 @@ curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
 5. Если хэш в `sheet_row_map` не изменился — строка пропускается.
 6. Иначе upsert объекта, цен, особенностей и параметров дома.
 7. Ошибки строк — в `sync_row_errors`, статус прогона `partial`/`failed`.
+8. Если `FEED_ENABLED=1`, после синка пересобирается XML-фид Циан; файл пишется
+   атомарно, результат — в `feed_exports`. При ошибке прошлый валидный файл остаётся.
 
 ## Обновление
 
@@ -179,15 +204,17 @@ app/
   validate.py       UnitRecord, валидация, разбор колонок дома
   repo.py           PostgreSQL: upsert, цены, особенности, журнал
   sync_service.py   сценарий прогона
+  feed_builder.py   XML Циан из БД, проверки, атомарная запись
   sql_emitter.py    генерация идемпотентного SQL (CLI/отладка)
   cli.py            report / load
   mapping.example.json  шаблон маппинга
-sql/                миграции схемы cian (001–007)
+sql/                миграции схемы cian (001–008)
 docs/PROXY.md       настройка доступа к Google (прокси/VPN)
 docs/SHEET.md       структура листа и маппинг колонок
+docs/CIAN_FEED.md   правила и эксплуатация XML-фида Циан
 deploy/sheets-proxy пример compose и .env для sheets-proxy
 install.sh          установщик
-tests/              тесты нормализации и валидации
+tests/              тесты нормализации, валидации и XML-фида
 ```
 
 ## Разработка и тесты

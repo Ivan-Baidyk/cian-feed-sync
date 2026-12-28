@@ -1,0 +1,177 @@
+import unittest
+from decimal import Decimal
+from xml.etree import ElementTree as ET
+
+from app.feed_builder import (
+    CATEGORY,
+    FeedSkip,
+    _split_phone,
+    build_object,
+    flat_rooms_count,
+    sanitize_description,
+    validate_feed_tree,
+)
+
+
+def unit(**overrides):
+    data = {
+        "id": 1,
+        "external_id": "11229822",
+        "apartment_number": "59",
+        "section": "1",
+        "floor": 12,
+        "rooms": 3,
+        "is_studio": False,
+        "is_penthouse": False,
+        "is_free_layout": False,
+        "is_euro_layout": False,
+        "is_apartments": False,
+        "area_total": Decimal("80.9"),
+        "area_living": Decimal("36.9"),
+        "area_kitchen": Decimal("18.6"),
+        "wc_separate": None,
+        "wc_combined": 2,
+        "balconies": 0,
+        "loggias": 0,
+        "windows_view": "Во двор",
+        "decoration": "none",
+        "description": "Просторная семейная квартира в жилом комплексе RIVER HOUSE Щёлково.",
+        "status": "free",
+        "sale_type": None,
+        "sale_type_raw": "ДКП",
+        "sale_type_code": "free",
+        "mortgage_allowed": True,
+        "latitude": Decimal("55.922251"),
+        "longitude": Decimal("37.994398"),
+        "cian_jk_id": 6616,
+        "jk_name": "RIVER HOUSE Щелково",
+        "jk_developer": "",
+        "jk_address": "Советская, 60",
+        "building_name": "Советская, 60",
+        "building_address": "Советская, 60",
+        "cian_house_id": 48483,
+        "floors_count": 20,
+        "material_type": "monolith",
+        "ceiling_height": Decimal("3.3"),
+        "passenger_lifts": 2,
+        "cargo_lifts": 2,
+        "parking_type": "underground",
+        "completion_quarter": 1,
+        "completion_year": 2023,
+        "is_complete": True,
+        "building_latitude": Decimal("55.922251"),
+        "building_longitude": Decimal("37.994398"),
+        "building_sales_phone": "+74954632590",
+    }
+    data.update(overrides)
+    return data
+
+
+def settings(**overrides):
+    data = {
+        "sales_phone": "+74954632590",
+        "address": "Московская область, Щелково, Советская, 60",
+        "developer": "Застройщик «СЗ РИВЕРХАУС»",
+        "statuses": {"free": "free", "booked": "booked", "sold": "exclude"},
+        "currency": "RUB",
+        "require_media": True,
+        "allowed_video_hosts": ["vk.com", "vkvideo.ru", "rutube.ru"],
+    }
+    data.update(overrides)
+    return data
+
+
+def prices():
+    return [{"is_base": True, "purchase_type_code": "cash", "price": Decimal("13636342")}]
+
+
+def photos():
+    return [
+        {"id": 1, "url": "https://example.test/layout.jpg", "photo_type": "layout",
+         "source": "profitbase", "sort_order": 0, "is_default": True},
+        {"id": 2, "url": "https://example.test/photo.jpg", "photo_type": "building",
+         "source": "profitbase", "sort_order": 1, "is_default": False},
+    ]
+
+
+class FeedBuilderTest(unittest.TestCase):
+    def test_sanitize_description(self):
+        raw = "  <b>Текст</b> & «дом» – №1 / 2\\3\n\n\n\nЕщё текст.  "
+        text = sanitize_description(raw)
+        self.assertTrue(text.startswith("Текст"))
+        self.assertNotIn("&", text)
+        self.assertNotIn("№", text)
+        self.assertNotIn("/", text)
+        self.assertNotIn("\\", text)
+        self.assertIn('"дом"', text)
+        self.assertIn("-", text)
+
+    def test_description_limit(self):
+        self.assertEqual(len(sanitize_description("x" * 4000)), 3000)
+
+    def test_flat_rooms_count(self):
+        self.assertEqual(flat_rooms_count({"rooms": 3, "is_studio": False, "is_free_layout": False}), 3)
+        self.assertEqual(flat_rooms_count({"rooms": 0, "is_studio": True, "is_free_layout": False}), 9)
+        self.assertEqual(flat_rooms_count({"rooms": 0, "is_studio": False, "is_free_layout": True}), 7)
+        self.assertEqual(flat_rooms_count({"rooms": 7, "is_studio": False, "is_free_layout": False}), 6)
+        self.assertIsNone(flat_rooms_count({"rooms": 0, "is_studio": False, "is_free_layout": False}))
+
+    def test_phone(self):
+        self.assertEqual(_split_phone("+7 (495) 463-25-90"), ("+7", "4954632590"))
+        self.assertEqual(_split_phone("8 495 463 25 90"), ("+7", "4954632590"))
+        self.assertIsNone(_split_phone(""))
+
+    def test_build_object(self):
+        obj = build_object(unit(), prices(), photos(), [], settings())
+        self.assertEqual(obj.tag, "object")
+        self.assertEqual(obj.findtext("Category"), CATEGORY)
+        self.assertEqual(obj.findtext("ExternalId"), "11229822")
+        self.assertEqual(obj.findtext("SaleType"), "free")
+        self.assertEqual(obj.findtext("Phones/PhoneSchema/CountryCode"), "+7")
+        self.assertEqual(obj.findtext("JKSchema/Id"), "6616")
+        self.assertEqual(obj.findtext("JKSchema/House/Id"), "48483")
+        self.assertEqual(obj.findtext("FlatRoomsCount"), "3")
+        self.assertEqual(obj.findtext("LayoutPhoto/FullUrl"), "https://example.test/layout.jpg")
+        self.assertEqual(obj.findtext("LayoutPhoto/IsDefault"), "1")
+        self.assertEqual(obj.findtext("Photos/PhotoSchema/IsDefault"), "0")
+        self.assertEqual(obj.findtext("SaleType"), "free")
+
+        root = ET.Element("feed")
+        ET.SubElement(root, "feed_version").text = "2"
+        root.append(obj)
+        validate_feed_tree(root)
+
+    def test_no_media_skipped(self):
+        with self.assertRaises(FeedSkip):
+            build_object(unit(), prices(), [], [], settings(require_media=True))
+
+    def test_no_media_allowed_when_disabled(self):
+        obj = build_object(unit(), prices(), [], [], settings(require_media=False))
+        self.assertEqual(obj.tag, "object")
+
+    def test_sale_type_required(self):
+        u = unit(sale_type_code=None, sale_type=None)
+        with self.assertRaises(FeedSkip):
+            build_object(u, prices(), photos(), [], settings())
+
+    def test_photos_limit(self):
+        many = photos() + [
+            {"id": i, "url": f"https://example.test/p{i}.jpg", "photo_type": "building",
+             "source": "profitbase", "sort_order": i, "is_default": False}
+            for i in range(3, 60)
+        ]
+        obj = build_object(unit(), prices(), many, [], settings())
+        self.assertEqual(len(obj.findall("Photos/PhotoSchema")) + len(obj.findall("LayoutPhoto")), 50)
+
+    def test_duplicate_external_id(self):
+        obj = build_object(unit(), prices(), photos(), [], settings())
+        root = ET.Element("feed")
+        ET.SubElement(root, "feed_version").text = "2"
+        root.append(obj)
+        root.append(build_object(unit(), prices(), photos(), [], settings()))
+        with self.assertRaises(Exception):
+            validate_feed_tree(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

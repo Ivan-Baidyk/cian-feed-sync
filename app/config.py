@@ -39,5 +39,17 @@ class Settings:
     sync_interval_minutes: int = int(_env("SYNC_INTERVAL_MINUTES", "15") or 0)
     sync_on_start: bool = (_env("SYNC_ON_START", "1") or "1") == "1"
 
+    # сборка XML-фида
+    feed_enabled: bool = (_env("FEED_ENABLED", "0") or "0") == "1"
+    feed_target_code: str = _env("FEED_TARGET_CODE", "cian") or "cian"
+    feed_output_path: Path = field(
+        default_factory=lambda: Path(
+            _env("FEED_OUTPUT_PATH", "/srv/feeds/cian/river-house.xml")
+            or "/srv/feeds/cian/river-house.xml"
+        )
+    )
+    feed_min_objects: int = int(_env("FEED_MIN_OBJECTS", "1") or 1)
+    feed_xsd_path: str | None = _env("FEED_XSD_PATH")
+
 
 settings = Settings()
