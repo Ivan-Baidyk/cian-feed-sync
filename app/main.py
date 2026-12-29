@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Response
 
 from .config import settings
-from .feed_builder import FeedBuildError, build_cian_feed
+from .feed_builder import FeedBuildError, build_all_feeds, build_feed
 from .sheets_client import SheetsClient
 from .sync_service import fetch_rows, run_sync
 
@@ -49,9 +49,15 @@ def _sync_once(triggered_by: str, writeback: bool = False) -> dict:
 
 
 def _feed_once(triggered_by: str) -> dict:
-    result = build_cian_feed(settings)
-    log.info("feed build (%s): %s", triggered_by, result.as_dict())
-    return result.as_dict()
+    results = build_all_feeds(settings)
+    failed = [result for result in results if result.status != "ok"]
+    for result in results:
+        log.info("feed build (%s) %s: %s", triggered_by, result.target_code, result.as_dict())
+    return {
+        "status": "ok" if not failed else "partial",
+        "results": [result.as_dict() for result in results],
+        "failed": len(failed),
+    }
 
 
 async def _scheduler_loop() -> None:
@@ -189,22 +195,33 @@ async def sync(x_api_key: str | None = Header(default=None), writeback: bool = F
 
 
 @app.post("/feed/build")
-async def feed_build(x_api_key: str | None = Header(default=None)) -> dict:
+async def feed_build(
+    x_api_key: str | None = Header(default=None),
+    target: str | None = None,
+) -> dict:
     _require_key(x_api_key)
     try:
+        if target:
+            result = await asyncio.to_thread(build_feed, settings, target)
+            if result.status == "locked":
+                raise HTTPException(status_code=409, detail=result.error or "feed build already running")
+            return result.as_dict()
         result = await asyncio.to_thread(_feed_once, "api")
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc)[:500]) from exc
-    if result.get("status") == "locked":
-        raise HTTPException(status_code=409, detail=result.get("error") or "feed build already running")
     return result
 
 
 @app.get("/feed/preview")
-def feed_preview(x_api_key: str | None = Header(default=None)) -> Response:
+def feed_preview(
+    target: str = "cian",
+    x_api_key: str | None = Header(default=None),
+) -> Response:
     _require_key(x_api_key)
     try:
-        result = build_cian_feed(settings, write=False, record=False)
+        result = build_feed(settings, target, write=False, record=False)
     except FeedBuildError as exc:
         raise HTTPException(status_code=400, detail=str(exc)[:1000]) from exc
     if result.status != "ok" or not result.xml:

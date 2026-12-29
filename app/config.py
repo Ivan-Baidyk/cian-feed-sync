@@ -50,6 +50,10 @@ class Settings:
     )
     feed_min_objects: int = int(_env("FEED_MIN_OBJECTS", "1") or 1)
     feed_xsd_path: str | None = _env("FEED_XSD_PATH")
+    # Корень фидов: путь таргета url_path из feed_targets добавляется к нему.
+    feed_root: Path = field(
+        default_factory=lambda: Path(_env("FEED_ROOT", "/srv/feeds") or "/srv/feeds")
+    )
     # Изображения для фида: если FEED_IMAGE_BASE_URL задан, ссылки переписываются
     # на корпоративный публичный путь, а файлы должны лежать в FEED_IMAGE_ROOT.
     feed_image_base_url: str | None = _env("FEED_IMAGE_BASE_URL")

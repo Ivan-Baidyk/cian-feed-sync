@@ -28,6 +28,8 @@ from urllib.parse import unquote, urlparse
 
 log = logging.getLogger("cian-media")
 
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"}
+
 
 @dataclass
 class MirrorResult:
@@ -184,8 +186,46 @@ def load_unit_photo_urls(database_url: str) -> list[str]:
     return [row[0] for row in rows]
 
 
+def _is_image_url(value: str) -> bool:
+    try:
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        return Path(parsed.path).suffix.lower() in IMAGE_EXTENSIONS
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def iter_image_urls(value: Any) -> Iterable[str]:
+    """Рекурсивно собрать URL картинок из JSON-настроек таргета."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from iter_image_urls(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from iter_image_urls(item)
+    elif isinstance(value, str) and _is_image_url(value):
+        yield value
+
+
+def load_target_image_urls(database_url: str) -> list[str]:
+    if not database_url:
+        raise RuntimeError("DATABASE_URL не задан")
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT settings FROM cian.feed_targets WHERE enabled"
+        ).fetchall()
+    result: list[str] = []
+    for row in rows:
+        result.extend(iter_image_urls(row.get("settings") or {}))
+    return sorted(set(result))
+
+
 def mirror_all(settings: Any) -> MirrorResult:
-    urls = load_unit_photo_urls(settings.database_url)
+    urls = list(dict.fromkeys(load_unit_photo_urls(settings.database_url) + load_target_image_urls(settings.database_url)))
     result = mirror_urls(
         settings.feed_image_root,
         urls,

@@ -509,12 +509,12 @@ def build_object(
 
     jk = _add(obj, "JKSchema")
     _add(jk, "Id", jk_id)
-    jk_name = _s(unit.get("jk_name"))
+    jk_name = _s(target_settings.get("jk_name")) or _s(unit.get("jk_name"))
     if jk_name:
         _add(jk, "Name", jk_name)
     house = _add(jk, "House")
     _add(house, "Id", house_id)
-    house_name = _s(unit.get("building_name"))
+    house_name = _s(target_settings.get("house_name")) or _s(unit.get("building_name"))
     if house_name:
         _add(house, "Name", house_name)
     flat = _add(house, "Flat")
@@ -556,7 +556,7 @@ def build_object(
         _add(obj, "BalconiesCount", balconies)
 
     building = _add(obj, "Building")
-    building_name = _s(unit.get("building_name"))
+    building_name = _s(target_settings.get("building_name")) or _s(unit.get("building_name"))
     if building_name:
         _add(building, "Name", building_name)
     _add(building, "FloorsCount", floors_count)
@@ -757,24 +757,48 @@ def validate_feed_tree(root: ET.Element, min_objects: int = 1) -> None:
 
 def _load_data(conn, target_code: str) -> tuple[dict[str, Any], list[dict[str, Any]], dict[int, list[dict[str, Any]]], dict[int, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     row = conn.execute(
-        "SELECT code, settings FROM cian.feed_targets WHERE code = %s AND enabled",
+        "SELECT code, url_path, settings FROM cian.feed_targets WHERE code = %s AND enabled",
         (target_code,),
     ).fetchone()
     if not row:
         raise FeedBuildError(f"цель {target_code!r} не найдена или выключена")
-    target_settings = row["settings"] or {}
+    target_settings = dict(row["settings"] or {})
+    target_settings["_url_path"] = _s(row["url_path"])
+    target_settings["_platform_ids"] = {
+        _s(item["entity_type"]): _s(item["platform_id"])
+        for item in conn.execute(
+            "SELECT entity_type, platform_id FROM cian.feed_target_ids WHERE target_code = %s",
+            (target_code,),
+        ).fetchall()
+    }
+
+    object_kind = _s(target_settings.get("object_kind")).lower()
+    if not object_kind:
+        object_kind = "commercial" if target_code.endswith("_commercial") else "flat"
+    status_settings = target_settings.get("statuses") or {}
+    included_statuses = [
+        _s(status)
+        for status, mapped in status_settings.items()
+        if _s(mapped).lower() not in {"exclude", "excluded"}
+    ]
+    if not included_statuses:
+        included_statuses = ["free", "booked"]
 
     units = conn.execute(
         """
         SELECT
             u.id, u.external_id, u.apartment_number, u.section, u.floor, u.rooms,
             u.is_studio, u.is_penthouse, u.is_free_layout, u.is_euro_layout, u.is_apartments,
-            u.area_total, u.area_living, u.area_kitchen, u.area_rooms_raw,
-            u.wc_separate, u.wc_combined, u.balconies, u.loggias,
-            u.windows_view, u.decoration, u.description, u.status,
+            u.area_total, u.area_living, u.area_kitchen, u.area_rooms_raw, u.area_balcony,
+            u.area_without_balcony, u.wc_separate, u.wc_combined, u.balconies, u.loggias,
+            u.windows_view, u.decoration, u.description, u.status, u.cian_category,
             u.sale_type, u.sale_type_raw, u.mortgage_allowed,
             st.cian_code AS sale_type_code,
             u.latitude, u.longitude,
+            u.room_type, u.object_type, u.commercial_type, u.speciality, u.title,
+            u.price_type, u.entrance, u.layout, u.object_parking_type, u.vat_type,
+            u.building_type, u.transaction_type, u.property_rights,
+            u.building_floors_count,
             j.cian_jk_id, j.name AS jk_name, j.developer AS jk_developer,
             j.address AS jk_address, j.city AS jk_city, j.site_name AS jk_site_name,
             b.cian_house_id, b.name AS building_name, b.address AS building_address,
@@ -787,9 +811,10 @@ def _load_data(conn, target_code: str) -> tuple[dict[str, Any], list[dict[str, A
         JOIN cian.buildings b ON b.id = u.building_id
         JOIN cian.jk j ON j.id = b.jk_id
         LEFT JOIN cian.sale_types st ON st.raw_value = u.sale_type_raw
-        WHERE u.status IN ('free', 'booked')
+        WHERE u.object_kind = %s AND u.status = ANY(%s)
         ORDER BY u.apartment_number, u.id
-        """
+        """,
+        (object_kind, included_statuses),
     ).fetchall()
     unit_ids = [row["id"] for row in units]
     prices: dict[int, list[dict[str, Any]]] = {}
@@ -972,17 +997,17 @@ def _validate_xsd(xml_bytes: bytes, xsd_path: str | None) -> bool | None:
     return True
 
 
-def build_cian_feed(
+def build_feed(
     settings: Any,
     target_code: str | None = None,
     *,
     write: bool = True,
     record: bool = True,
 ) -> FeedBuildResult:
-    """Собрать фид из БД. При ошибке вернуть failed и не трогать старый файл."""
+    """Собрать фид одного таргета из БД. При ошибке старый файл не трогаем."""
     target_code = target_code or getattr(settings, "feed_target_code", "cian")
-    output = Path(getattr(settings, "feed_output_path", "/srv/feeds/cian/river-house.xml"))
-    result = FeedBuildResult(status="failed", target_code=target_code, file_path=str(output))
+    output: Path | None = None
+    result = FeedBuildResult(status="failed", target_code=target_code)
     conn = None
     try:
         if not settings.database_url:
@@ -997,17 +1022,41 @@ def build_cian_feed(
             return result
         try:
             target_settings, units, prices, photos, videos = _load_data(conn, target_code)
-            data, count, skipped = _render_feed(
-                target_settings,
-                units,
-                prices,
-                photos,
-                videos,
-                min_objects=int(getattr(settings, "feed_min_objects", 1) or 1),
-                image_base_url=getattr(settings, "feed_image_base_url", None),
-                image_root=getattr(settings, "feed_image_root", None),
-            )
-            xsd_valid = _validate_xsd(data, getattr(settings, "feed_xsd_path", None))
+            url_path = _s(target_settings.get("_url_path"))
+            if url_path:
+                output = Path(getattr(settings, "feed_root", "/srv/feeds")) / url_path.lstrip("/")
+            else:
+                output = Path(getattr(settings, "feed_output_path", "/srv/feeds/cian/river-house.xml"))
+            result.file_path = str(output)
+            min_objects = int(getattr(settings, "feed_min_objects", 1) or 1)
+            image_base_url = getattr(settings, "feed_image_base_url", None)
+            image_root = getattr(settings, "feed_image_root", None)
+            if target_code == "cian":
+                data, count, skipped = _render_feed(
+                    target_settings,
+                    units,
+                    prices,
+                    photos,
+                    videos,
+                    min_objects=min_objects,
+                    image_base_url=image_base_url,
+                    image_root=image_root,
+                )
+            else:
+                from .platform_feeds import render_platform_feed
+
+                data, count, skipped = render_platform_feed(
+                    target_code,
+                    target_settings,
+                    units,
+                    prices,
+                    photos,
+                    videos,
+                    min_objects=min_objects,
+                    image_base_url=image_base_url,
+                    image_root=image_root,
+                )
+            xsd_valid = _validate_xsd(data, getattr(settings, "feed_xsd_path", None)) if target_code == "cian" else None
             digest = hashlib.sha256(data).hexdigest()
             existing = output.read_bytes() if output.exists() else None
             changed = existing != data
@@ -1054,3 +1103,43 @@ def build_cian_feed(
                 conn.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+def build_cian_feed(
+    settings: Any,
+    target_code: str | None = None,
+    *,
+    write: bool = True,
+    record: bool = True,
+) -> FeedBuildResult:
+    """Совместимая обёртка для старого вызова сборки Циан."""
+    return build_feed(settings, target_code, write=write, record=record)
+
+
+# Порядок сборки всех включённых фидов. nmarket использует тот же файл, что и
+# yandex, поэтому отдельно не собирается. domrf пока формируется пустым, как у
+# подрядчика (объектов ДОМ.РФ в БД нет).
+BUILD_TARGETS = (
+    "cian",
+    "yandex",
+    "avito",
+    "avito_commercial",
+    "cian_commercial",
+    "yandex_commercial",
+    "domclick",
+    "domrf",
+)
+
+
+def build_all_feeds(
+    settings: Any,
+    *,
+    write: bool = True,
+    record: bool = True,
+) -> list[FeedBuildResult]:
+    results: list[FeedBuildResult] = []
+    for code in BUILD_TARGETS:
+        result = build_feed(settings, code, write=write, record=record)
+        results.append(result)
+        log.info("feed build target=%s: %s", code, result.as_dict())
+    return results
