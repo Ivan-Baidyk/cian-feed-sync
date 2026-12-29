@@ -782,7 +782,7 @@ def _load_data(conn, target_code: str) -> tuple[dict[str, Any], list[dict[str, A
         if _s(mapped).lower() not in {"exclude", "excluded"}
     ]
     if not included_statuses:
-        included_statuses = ["free", "booked"]
+        included_statuses = ["free", "booked"] if not status_settings else ["__none__"]
 
     units = conn.execute(
         """
@@ -1127,6 +1127,7 @@ BUILD_TARGETS = (
     "cian_commercial",
     "yandex_commercial",
     "domclick",
+    "domclick_ready",
     "domrf",
 )
 

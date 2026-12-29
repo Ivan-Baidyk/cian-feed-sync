@@ -852,6 +852,23 @@ def render_domrf_empty(
     return data, 0, []
 
 
+def render_yandex_empty(
+    target_settings: dict[str, Any],
+    units: list[dict[str, Any]],
+    prices: dict[int, list[dict[str, Any]]],
+    photos: dict[int, list[dict[str, Any]]],
+    videos: dict[int, list[dict[str, Any]]],
+    *,
+    min_objects: int = 0,
+    image_base_url: str | None = None,
+    image_root: str | Path | None = None,
+) -> tuple[bytes, int, list[dict[str, Any]]]:
+    root = ET.Element(f"{{{YANDEX_NS}}}realty-feed")
+    _yadd(root, "generation-date", _now())
+    data = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+    return data, 0, []
+
+
 def render_platform_feed(
     target_code: str,
     target_settings: dict[str, Any],
@@ -889,6 +906,10 @@ def render_platform_feed(
         )
     if target_code == "domrf":
         return render_domrf_empty(
+            target_settings, units, prices, photos, videos, **common,
+        )
+    if target_code == "domclick_ready":
+        return render_yandex_empty(
             target_settings, units, prices, photos, videos, **common,
         )
     raise FeedBuildError(f"для цели {target_code!r} нет рендерера")
