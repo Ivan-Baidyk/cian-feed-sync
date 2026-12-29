@@ -935,20 +935,25 @@ def render_csv(
             area = _decimal(unit.get("area_total"))
             status = _s(unit.get("status"))
             video = _first_video_url(videos.get(unit_id, []), target_settings)
-            updates = {
-                "ID помещения": _s(unit.get("external_id")),
-                "Номер помещения": _s(unit.get("apartment_number")),
-                "Цена": _fmt(price) if price is not None else row.get("Цена", ""),
-                "Описание": _s(unit.get("description")) or row.get("Описание", ""),
-                "Этаж": _fmt(unit.get("floor")) or row.get("Этаж", ""),
-                "Площадь, м2": _fmt(area) if area is not None else row.get("Площадь, м2", ""),
-                "Кол-во комнат": _fmt(unit.get("rooms")) or row.get("Кол-во комнат", ""),
-                "Тип комнат": _s(unit.get("room_type")) or row.get("Тип комнат", ""),
-                "Статус": "Свободно" if status == "free" else row.get("Статус", ""),
-                "YouTube ссылка": video or row.get("YouTube ссылка", ""),
-                "Площадь без балконов / лоджий": _fmt(unit.get("area_without_balcony")) or row.get("Площадь без балконов / лоджий", ""),
-            }
-            row.update(updates)
+            if row:
+                # Сохраняем исходные значения подрядчика (включая описания и
+                # форматирование дробей), обновляя только состояние объекта.
+                row["ID помещения"] = _s(unit.get("external_id"))
+                row["Номер помещения"] = _s(unit.get("apartment_number"))
+                row["Статус"] = "Свободно" if status == "free" else row.get("Статус", "")
+            else:
+                row = {
+                    "ID помещения": _s(unit.get("external_id")),
+                    "Номер помещения": _s(unit.get("apartment_number")),
+                    "Цена": _fmt(price) if price is not None else "",
+                    "Описание": _s(unit.get("description")),
+                    "Этаж": _fmt(unit.get("floor")) or "",
+                    "Площадь, м2": _fmt(area) if area is not None else "",
+                    "Кол-во комнат": _fmt(unit.get("rooms")) or "",
+                    "Тип комнат": _s(unit.get("room_type")),
+                    "Статус": "Свободно" if status == "free" else "",
+                    "YouTube ссылка": video,
+                }
             writer.writerow(["" if row.get(column) is None else row.get(column) for column in CSV_COLUMNS])
             count += 1
         except FeedSkip as exc:
