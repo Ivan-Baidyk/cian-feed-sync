@@ -327,8 +327,8 @@ def render_yandex(
             for image in images:
                 _yadd(offer, "image", image)
             _yadd(offer, "description", description)
-            _yadd(offer, "last-update-date", _now())
             if not commercial:
+                _yadd(offer, "last-update-date", _now())
                 living = _decimal(unit.get("area_living"))
                 kitchen = _decimal(unit.get("area_kitchen"))
                 if living is not None and living > 0:
@@ -342,9 +342,7 @@ def render_yandex(
                 bathroom = _yandex_bathroom(unit)
                 if bathroom:
                     _yadd(offer, "bathroom-unit", bathroom)
-                balcony = _yandex_balcony(unit)
-                if balcony:
-                    _yadd(offer, "balcony", balcony)
+                _yadd(offer, "balcony", _yandex_balcony(unit))
                 if _s(unit.get("windows_view")):
                     _yadd(offer, "window-view", _s(unit.get("windows_view")))
                 _yadd(offer, "open-plan", "1" if _bool(unit.get("is_free_layout")) else "0")
