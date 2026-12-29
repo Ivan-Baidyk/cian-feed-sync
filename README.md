@@ -16,8 +16,10 @@
 - журнал прогонов, ошибки по строкам, история изменения цен;
 - полное покрытие листа «Прайс с индикаторами»: цены, надбавки за отделку, акции,
   особенности квартир, параметры дома (см. [docs/SHEET.md](docs/SHEET.md));
-- автоматическая сборка XML-фида Циан `newBuildingFlatSale` из БД после каждого
-  синка, с проверками и атомарной записью (см. [docs/CIAN_FEED.md](docs/CIAN_FEED.md));
+- автоматическая сборка фидов Циан (квартиры и коммерция), Яндекса (квартиры и
+  коммерция), Авито (квартиры и коммерция), ДомКлик, ДОМ.РФ и CSV-таблицы из БД
+  после каждого синка, с проверками и атомарной записью (см.
+  [docs/FEEDS.md](docs/FEEDS.md));
 - опциональная запись статусов синка обратно в лист «Синк».
 
 ## Архитектура
@@ -55,7 +57,7 @@ cd cian-feed-sync
 2. генерирует `APP_API_KEY`;
 3. создаёт `app/mapping.json` из шаблона и спрашивает ID/название ЖК и дома,
    адрес и телефон (можно поправить позже вручную);
-4. применяет миграции `sql/001…008` (через `psql`, а если его нет — через контейнер
+4. применяет миграции `sql/001…011` (через `psql`, а если его нет — через контейнер
    `postgres:16-alpine`);
 5. создаёт docker-сеть, если её нет;
 6. собирает и запускает `cian-sync`, проверяет `/health` и предлагает сразу
@@ -116,23 +118,31 @@ curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
 | `SHARED_NETWORK` | `global-proxy-network` | общая docker-сеть с `sheets-proxy` |
 | `APP_PORT` | `8010` | локальный порт API (только 127.0.0.1) |
 | `FEED_ENABLED` | `0` | собирать XML-фид после синка/по расписанию |
-| `FEED_TARGET_CODE` | `cian` | строка `cian.feed_targets.code` |
-| `FEED_OUTPUT_PATH` | `/srv/feeds/cian/river-house.xml` | путь к публикуемому XML |
+| `FEED_TARGET_CODE` | `cian` | целевой код для операций по умолчанию |
+| `FEED_ROOT` | `/srv/feeds` | корень, к которому добавляется `url_path` из `cian.feed_targets` |
+| `FEED_OUTPUT_PATH` | `/srv/feeds/cian/river-house.xml` | запасной путь Циан, если у таргета нет `url_path` |
 | `FEED_MIN_OBJECTS` | `1` | минимум объектов; пустой/подозрительно маленький фид не публикуется |
 | `FEED_XSD_PATH` | — | необязательный официальный XSD (нужен `lxml`) |
 | `FEED_IMAGE_BASE_URL` | — | публичный базовый URL изображений (например `https://feed.company.ru/images`) |
 | `FEED_IMAGE_ROOT` | `/srv/feeds/images` | локальный корень зеркала изображений |
 
-## Сборка XML-фида Циан
+## Сборка фидов
 
-При `FEED_ENABLED=1` после каждого синка (и при старте) сервис собирает
-`newBuildingFlatSale` в `FEED_OUTPUT_PATH`. Каталог `/srv/feeds` смонтирован
-в контейнер (см. `docker-compose.yml`). Ручной запуск:
+При `FEED_ENABLED=1` после каждого синка (и при старте) сервис собирает все
+включённые таргеты в каталог `FEED_ROOT` по их `url_path`: Циан (квартиры и
+коммерция), Яндекс (квартиры и коммерция), Авито (квартиры и коммерция),
+ДомКлик, пустые ДомКлик «готовое жильё» и ДОМ.РФ, CSV-таблицу. Каталог
+`/srv/feeds` смонтирован в контейнер (см. `docker-compose.yml`). Ручной запуск:
 
 ```bash
+# все включённые фиды
 curl -s -X POST -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/feed/build
-curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/feed/preview > /tmp/cian.xml
+# один таргет
+curl -s -X POST -H "X-API-Key: $APP_API_KEY" "http://127.0.0.1:8010/feed/build?target=yandex"
+curl -s -H "X-API-Key: $APP_API_KEY" "http://127.0.0.1:8010/feed/preview?target=cian" > /tmp/cian.xml
 ```
+
+Полный список таргетов, форматов и путей — [docs/FEEDS.md](docs/FEEDS.md).
 
 Изображения для фида докачиваются сервисом `media-mirror` (в том же
 `docker-compose.yml`) в `/srv/feeds/images`; ссылки в XML переписываются на
@@ -149,8 +159,8 @@ URL из БД.
 | GET | `/health` | состояние БД, прокси, планировщика; последний прогон и экспорт фида |
 | POST | `/sync` | запустить синк (`X-API-Key`); `?writeback=true` — записать статусы в лист «Синк» |
 | GET | `/runs?limit=20` | журнал прогонов |
-| POST | `/feed/build` | пересобрать XML-фид Циан (`X-API-Key`) |
-| GET | `/feed/preview` | XML-фид в ответе без записи файла (`X-API-Key`) |
+| POST | `/feed/build` | пересобрать все фиды или один (`?target=cian`) (`X-API-Key`) |
+| GET | `/feed/preview` | фид в ответе без записи файла (`?target=..., X-API-Key`) |
 
 ## Как устроен прогон
 

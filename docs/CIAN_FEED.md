@@ -1,5 +1,9 @@
 # XML-фид Циан (`newBuildingFlatSale`)
 
+> Сервис уже собирает и другие форматы: Яндекс, Авито, коммерческие фиды,
+> ДомКлик, ДОМ.РФ и CSV. Общая картина и список таргетов — в
+> [FEEDS.md](FEEDS.md).
+
 Сборщик встроен в `cian-sync`: после каждого синка Google Sheets → Postgres сервис
 пересобирает XML-фид Циан из базы и публикует его атомарно на диск.
 
@@ -15,6 +19,7 @@
 ```env
 FEED_ENABLED=1
 FEED_TARGET_CODE=cian
+FEED_ROOT=/srv/feeds
 FEED_OUTPUT_PATH=/srv/feeds/cian/river-house.xml
 FEED_MIN_OBJECTS=1
 # FEED_XSD_PATH=/opt/cian/feed/newBuildingFlatSale.xsd

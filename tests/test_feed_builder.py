@@ -12,6 +12,12 @@ from app.feed_builder import (
     validate_feed_tree,
 )
 from app.media_store import image_rel_path, public_image_url
+from app.platform_feeds import (
+    CSV_COLUMNS,
+    render_avito,
+    render_csv,
+    render_yandex,
+)
 
 
 def unit(**overrides):
@@ -187,6 +193,77 @@ class FeedBuilderTest(unittest.TestCase):
             obj.findtext("Photos/PhotoSchema/FullUrl"),
             "https://feed.river-house.ru/images/example.test/photo.jpg",
         )
+
+    def test_render_yandex(self):
+        target = settings(
+            sales_agent={
+                "category": "developer", "phone": "+74958448250", "url": "river-house.ru",
+                "name": 'ООО "РИВЕРХАУС"', "organization": 'ООО "РИВЕРХАУС"',
+                "email": "sale@river-house.ru", "photo": "",
+            },
+            deal_status="продажа от застройщика",
+            property_type="жилая",
+            building_name="River House",
+            building_section="Советская, 60",
+            building_state="hand-over",
+            region="Московская область",
+            locality_name="Щелково, Советская, 60",
+            address="Советская, 60",
+            allowed_video_hosts=["youtube.com", "youtu.be"],
+            _platform_ids={"jk": "87440", "building": "915263"},
+        )
+        data, count, skipped = render_yandex(
+            target, [unit()], {1: prices()}, {1: photos()}, {1: [{"url": "https://youtu.be/IKgtQDqCoV8"}]},
+        )
+        self.assertEqual(count, 1)
+        self.assertEqual(skipped, [])
+        ns = "{http://webmaster.yandex.ru/schemas/feed/realty/2010-06}"
+        root = ET.fromstring(data)
+        offer = root.find(ns + "offer")
+        self.assertEqual(offer.get("internal-id"), "11229822")
+        self.assertEqual(offer.findtext(ns + "category"), "квартира")
+        self.assertIsNotNone(offer.find(ns + "balcony"))
+        self.assertEqual(offer.findtext(ns + "video-review/" + ns + "youtube-video-review-url"), "https://youtu.be/IKgtQDqCoV8")
+
+    def test_render_avito(self):
+        target = settings(
+            address="Щелково, Советская, 60, Московская область, Советская, 60",
+            contact_phone="+74951722279",
+            manager_name="Отдел продаж",
+            contact_method="По телефону",
+            property_rights="Застройщик",
+            category="Квартиры",
+            operation_type="Продам",
+            status="Квартира",
+            market_type="Новостройка",
+            house_type="Монолитно-кирпичный",
+            ad_status="Free",
+            deal_type="ДКП",
+            _platform_ids={"jk": "5268220"},
+        )
+        data, count, _ = render_avito(
+            target, [unit(room_type="Изолированная")], {1: prices()}, {1: photos()}, {1: []},
+        )
+        self.assertEqual(count, 1)
+        ad = ET.fromstring(data).find("Ad")
+        self.assertEqual(ad.findtext("Id"), "11229822")
+        self.assertEqual(ad.findtext("NewDevelopmentId"), "5268220")
+        self.assertEqual(ad.findtext("RoomType/Option"), "Изолированная")
+        self.assertEqual(ad.findtext("BathroomMulti/Option"), "Совмещенный")
+
+    def test_render_csv(self):
+        u = unit(source_csv={"ID помещения": "old", "Номер помещения": "1", "Описание": "Текст"})
+        data, count, _ = render_csv(
+            settings(require_media=True), [u], {1: prices()}, {1: photos()}, {1: []},
+        )
+        self.assertEqual(count, 1)
+        import csv
+        import io
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+        self.assertEqual(rows[0], CSV_COLUMNS)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][0], "11229822")
+        self.assertEqual(len(rows[1]), 103)
 
     def test_photos_limit(self):
         many = photos() + [
