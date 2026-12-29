@@ -88,6 +88,11 @@ def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _csv_num(value: Any) -> str:
+    text = _fmt(value)
+    return text.replace(".", ",") if text else ""
+
+
 def _yadd(parent: ET.Element, tag: str, value: Any = None) -> ET.Element:
     element = ET.SubElement(parent, f"{{{YANDEX_NS}}}{tag}")
     if value is not None and str(value) != "":
@@ -936,11 +941,28 @@ def render_csv(
             status = _s(unit.get("status"))
             video = _first_video_url(videos.get(unit_id, []), target_settings)
             if row:
-                # Сохраняем исходные значения подрядчика (включая описания и
-                # форматирование дробей), обновляя только состояние объекта.
+                # Сырые значения используем только для колонок, которых нет в
+                # нашей БД/листе. Ключевые поля всегда берём из актуальной БД.
                 row["ID помещения"] = _s(unit.get("external_id"))
                 row["Номер помещения"] = _s(unit.get("apartment_number"))
-                row["Статус"] = "Свободно" if status == "free" else row.get("Статус", "")
+                row["Цена"] = _fmt(price) if price is not None else row.get("Цена", "")
+                row["Описание"] = _s(unit.get("description")) or row.get("Описание", "")
+                row["Этаж"] = _fmt(unit.get("floor")) or row.get("Этаж", "")
+                row["Площадь, м2"] = _csv_num(area) if area is not None else row.get("Площадь, м2", "")
+                row["Кол-во комнат"] = _fmt(unit.get("rooms")) or row.get("Кол-во комнат", "")
+                row["Тип комнат"] = _s(unit.get("room_type")) or row.get("Тип комнат", "")
+                row["Статус"] = {
+                    "free": "Свободно",
+                    "booked": "Забронировано",
+                    "sold": "Продано",
+                    "second_phase": "2 очередь",
+                    "archive": "Архив",
+                }.get(status, row.get("Статус", ""))
+                row["YouTube ссылка"] = video or row.get("YouTube ссылка", "")
+                row["Площадь без балконов / лоджий"] = (
+                    _csv_num(unit.get("area_without_balcony"))
+                    or row.get("Площадь без балконов / лоджий", "")
+                )
             else:
                 row = {
                     "ID помещения": _s(unit.get("external_id")),

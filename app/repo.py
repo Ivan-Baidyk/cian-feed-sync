@@ -181,6 +181,13 @@ class Repo:
                 (unit_id, code),
             )
 
+    def existing_external_ids(self) -> dict[str, str]:
+        """Текущие external_id квартир из БД: страховка от устаревшего legacy_map."""
+        rows = self.conn.execute(
+            "SELECT apartment_number, external_id FROM cian.units WHERE object_kind = 'flat'"
+        ).fetchall()
+        return {str(row[0]): str(row[1]) for row in rows if row[0] is not None and row[1]}
+
     def get_state(self, external_id: str) -> tuple[int, str | None] | None:
         row = self.conn.execute(
             """SELECT u.id, m.row_hash FROM cian.units u

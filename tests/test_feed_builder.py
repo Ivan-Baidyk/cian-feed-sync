@@ -263,6 +263,8 @@ class FeedBuilderTest(unittest.TestCase):
         self.assertEqual(rows[0], CSV_COLUMNS)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1][0], "11229822")
+        self.assertEqual(rows[1][2], "13636342")
+        self.assertTrue(rows[1][3].startswith("Просторная семейная квартира"))
         self.assertEqual(len(rows[1]), 103)
 
     def test_photos_limit(self):

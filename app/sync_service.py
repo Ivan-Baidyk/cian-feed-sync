@@ -82,6 +82,10 @@ def run_sync(
         try:
             building_id = repo.ensure_building(mapping)
             repo.update_building(building_id, extract_building(rows[0], mapping))
+            # Для уже существующих квартир сохраняем их external_id из БД.
+            # Это защищает от ситуации, когда legacy_map отстал (например,
+            # квартира 42 была перенесена на Profitbase ID 11395526).
+            legacy = {**legacy, **repo.existing_external_ids()}
             statuses: dict[str, tuple[str, str]] = {}
 
             for index, row in enumerate(rows, start=2):
