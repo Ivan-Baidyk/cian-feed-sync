@@ -785,13 +785,14 @@ def render_domclick(
     buildings_node = _add(complex_node, "buildings")
     building_node = _add(buildings_node, "building")
     building = complex_settings.get("building") or {}
+    sample = units[0] if units else {}
     _add(building_node, "id", building.get("id") or "")
     _add(building_node, "fz_214", building.get("fz_214") or "")
-    _add(building_node, "name", building.get("name") or "")
-    _add(building_node, "floors", building.get("floors") or "")
+    _add(building_node, "name", _s(sample.get("building_name")) or building.get("name") or "")
+    _add(building_node, "floors", _int(sample.get("floors_count")) or building.get("floors") or "")
     _add(building_node, "building_state", building.get("building_state") or "")
-    _add(building_node, "built_year", building.get("built_year") or "")
-    _add(building_node, "ready_quarter", building.get("ready_quarter") or "")
+    _add(building_node, "built_year", _int(sample.get("completion_year")) or building.get("built_year") or "")
+    _add(building_node, "ready_quarter", _int(sample.get("completion_quarter")) or building.get("ready_quarter") or "")
     _add(building_node, "building_type", building.get("building_type") or "")
     _add(building_node, "image", public_image_url(image_base_url, _s(building.get("image"))))
     flats_node = _add(building_node, "flats")
