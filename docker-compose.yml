@@ -24,6 +24,21 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  media-mirror:
+    build: .
+    container_name: cian-media-mirror
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    volumes:
+      - /srv/feeds:/srv/feeds
+    command: ["python", "-m", "app.media_store", "--interval", "300"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   sheets-net:
     external: true

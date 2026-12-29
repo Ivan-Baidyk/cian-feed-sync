@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
 
+from .media_store import local_image_path, public_image_url
+
 log = logging.getLogger("cian-feed")
 
 CATEGORY = "newBuildingFlatSale"
@@ -388,6 +390,7 @@ def build_object(
     photos: list[dict[str, Any]],
     videos: list[dict[str, Any]],
     target_settings: dict[str, Any],
+    image_base_url: str | None = None,
 ) -> ET.Element:
     apartment = _s(unit.get("apartment_number")) or _s(unit.get("external_id"))
     label = f"кв. {apartment}"
@@ -486,7 +489,7 @@ def build_object(
 
     if layout is not None:
         layout_node = _add(obj, "LayoutPhoto")
-        _add(layout_node, "FullUrl", _s(layout.get("url")))
+        _add(layout_node, "FullUrl", public_image_url(image_base_url, _s(layout.get("url"))))
         _add(layout_node, "IsDefault", "1")
 
     if selected_photos:
@@ -494,7 +497,7 @@ def build_object(
         first = True
         for photo in selected_photos:
             schema = _add(photos_node, "PhotoSchema")
-            _add(schema, "FullUrl", _s(photo.get("url")))
+            _add(schema, "FullUrl", public_image_url(image_base_url, _s(photo.get("url"))))
             _add(schema, "IsDefault", "1" if (layout is None and first) else "0")
             first = False
 
@@ -836,6 +839,8 @@ def _render_feed(
     photos: dict[int, list[dict[str, Any]]],
     videos: dict[int, list[dict[str, Any]]],
     min_objects: int = 1,
+    image_base_url: str | None = None,
+    image_root: str | Path | None = None,
 ) -> tuple[bytes, int, list[dict[str, Any]]]:
     root = ET.Element("feed")
     _add(root, "feed_version", FEED_VERSION)
@@ -843,13 +848,22 @@ def _render_feed(
     count = 0
     for unit in units:
         unit_id = unit.get("id")
+        unit_photos = photos.get(unit_id, [])
+        if image_base_url and image_root:
+            usable: list[dict[str, Any]] = []
+            for photo in unit_photos:
+                path = local_image_path(image_root, _s(photo.get("url")))
+                if path is not None and path.exists() and path.stat().st_size > 0:
+                    usable.append(photo)
+            unit_photos = usable
         try:
             obj = build_object(
                 unit,
                 prices.get(unit_id, []),
-                photos.get(unit_id, []),
+                unit_photos,
                 videos.get(unit_id, []),
                 target_settings,
+                image_base_url=image_base_url,
             )
         except FeedSkip as exc:
             skipped.append(
@@ -990,6 +1004,8 @@ def build_cian_feed(
                 photos,
                 videos,
                 min_objects=int(getattr(settings, "feed_min_objects", 1) or 1),
+                image_base_url=getattr(settings, "feed_image_base_url", None),
+                image_root=getattr(settings, "feed_image_root", None),
             )
             xsd_valid = _validate_xsd(data, getattr(settings, "feed_xsd_path", None))
             digest = hashlib.sha256(data).hexdigest()

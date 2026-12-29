@@ -11,6 +11,7 @@ from app.feed_builder import (
     sanitize_description,
     validate_feed_tree,
 )
+from app.media_store import image_rel_path, public_image_url
 
 
 def unit(**overrides):
@@ -153,6 +154,39 @@ class FeedBuilderTest(unittest.TestCase):
         u = unit(sale_type_code=None, sale_type=None)
         with self.assertRaises(FeedSkip):
             build_object(u, prices(), photos(), [], settings())
+
+    def test_public_image_url(self):
+        self.assertEqual(
+            public_image_url(
+                "https://feed.river-house.ru/images",
+                "https://aimentorcrm.com/rh-media/uploads/preset/14876/a.jpg",
+            ),
+            "https://feed.river-house.ru/images/aimentorcrm.com/rh-media/uploads/preset/14876/a.jpg",
+        )
+        self.assertEqual(
+            public_image_url(
+                "https://feed.river-house.ru/images",
+                "https://river-house.ru/uploads/facing-slides/a.jpg",
+            ),
+            "https://feed.river-house.ru/images/river-house.ru/uploads/facing-slides/a.jpg",
+        )
+        self.assertEqual(image_rel_path("https://aimentorcrm.com/rh-media/uploads/a.jpg"),
+                         "aimentorcrm.com/rh-media/uploads/a.jpg")
+        self.assertIsNone(image_rel_path("../../etc/passwd"))
+
+    def test_build_object_rewrites_images(self):
+        obj = build_object(
+            unit(), prices(), photos(), [], settings(),
+            image_base_url="https://feed.river-house.ru/images",
+        )
+        self.assertEqual(
+            obj.findtext("LayoutPhoto/FullUrl"),
+            "https://feed.river-house.ru/images/example.test/layout.jpg",
+        )
+        self.assertEqual(
+            obj.findtext("Photos/PhotoSchema/FullUrl"),
+            "https://feed.river-house.ru/images/example.test/photo.jpg",
+        )
 
     def test_photos_limit(self):
         many = photos() + [

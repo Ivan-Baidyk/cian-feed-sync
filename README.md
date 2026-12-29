@@ -120,6 +120,8 @@ curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
 | `FEED_OUTPUT_PATH` | `/srv/feeds/cian/river-house.xml` | путь к публикуемому XML |
 | `FEED_MIN_OBJECTS` | `1` | минимум объектов; пустой/подозрительно маленький фид не публикуется |
 | `FEED_XSD_PATH` | — | необязательный официальный XSD (нужен `lxml`) |
+| `FEED_IMAGE_BASE_URL` | — | публичный базовый URL изображений (например `https://feed.company.ru/images`) |
+| `FEED_IMAGE_ROOT` | `/srv/feeds/images` | локальный корень зеркала изображений |
 
 ## Сборка XML-фида Циан
 
@@ -131,6 +133,11 @@ curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/runs
 curl -s -X POST -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/feed/build
 curl -s -H "X-API-Key: $APP_API_KEY" http://127.0.0.1:8010/feed/preview > /tmp/cian.xml
 ```
+
+Изображения для фида докачиваются сервисом `media-mirror` (в том же
+`docker-compose.yml`) в `/srv/feeds/images`; ссылки в XML переписываются на
+`FEED_IMAGE_BASE_URL`. Если `FEED_IMAGE_BASE_URL` не задан, используются исходные
+URL из БД.
 
 Файл пишется атомарно; объекты без медиа и без замапленного SaleType пропускаются
 с причиной в логе. Полные правила — [docs/CIAN_FEED.md](docs/CIAN_FEED.md).
@@ -205,6 +212,7 @@ app/
   repo.py           PostgreSQL: upsert, цены, особенности, журнал
   sync_service.py   сценарий прогона
   feed_builder.py   XML Циан из БД, проверки, атомарная запись
+  media_store.py    зеркало изображений: скачивание, пути, публичные URL
   sql_emitter.py    генерация идемпотентного SQL (CLI/отладка)
   cli.py            report / load
   mapping.example.json  шаблон маппинга
