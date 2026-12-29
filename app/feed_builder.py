@@ -798,7 +798,7 @@ def _load_data(conn, target_code: str) -> tuple[dict[str, Any], list[dict[str, A
             u.room_type, u.object_type, u.commercial_type, u.speciality, u.title,
             u.price_type, u.entrance, u.layout, u.object_parking_type, u.vat_type,
             u.building_type, u.transaction_type, u.property_rights,
-            u.building_floors_count,
+            u.building_floors_count, u.source_csv,
             j.cian_jk_id, j.name AS jk_name, j.developer AS jk_developer,
             j.address AS jk_address, j.city AS jk_city, j.site_name AS jk_site_name,
             b.cian_house_id, b.name AS building_name, b.address AS building_address,
@@ -1129,6 +1129,7 @@ BUILD_TARGETS = (
     "domclick",
     "domclick_ready",
     "domrf",
+    "csv",
 )
 
 

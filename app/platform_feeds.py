@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import csv
+import io
 import logging
 from datetime import datetime
 from decimal import Decimal
@@ -53,6 +55,33 @@ DECORATION_AVITO = {
     "finish": "Чистовая",
     "designer": "Дизайнерская",
 }
+
+CSV_COLUMNS = [
+    "ID помещения", "Номер помещения", "Цена", "Описание", "Менеджер", "Покупатель",
+    "Владелец", "Адрес", "Подъезд", "Этаж", "Название дома", "Название ЖК",
+    "Площадь, м2", "Цена за метр", "Кол-во комнат", "Номер на площадке",
+    "Код планировки", "Стадия строительства", "Жилая площадь, м2", "Площадь кухни, м2",
+    "Расчетная площадь, м2", "Куда выходят окна", "Кол-во лоджий", "Высота потолков, м",
+    "Кол-во балконов", "Кол-во совмещенных санузлов", "Кол-во раздельных санузлов",
+    "Студия", "Свободная планировка", "Отделка", "Европланировка", "Цена экспонирования",
+    "Типы оплаты", "Тип помещения", "Рекламная цена", "Тип площади", "Категория",
+    "Электричество", "Водоснабжение", "Канализация", "Газоснабжение", "Отопление",
+    "Номер помещения для БТИ", "Общая площадь по БТИ", "Площадь без балкона",
+    "Площадь прихожей, м2", "YouTube ссылка", "Тип продажи", "Тип комнат", "Планировки",
+    "Название для сайта", "Краткое описание для сайта", "Стоимость", "Вид из окна",
+    "Акция", "Цена кв. м", "Комментарий машиноместа", "Тип машиноместа",
+    "Количество мест в составе", "Роза ветров", "Тип сделки", "Стоимость аренды за месяц",
+    "Тип планировки", "Большая кухня-гостиная", "Высокие потолки", "Кладовая",
+    "2 санузла", "2 лоджии", "Большой балкон", "Распашонка", "2 угловых окна",
+    "Просторный холл", "Домашний кинотеатр", "Своя терраса на кровле", "Второй свет",
+    "Номер секции", "Площадь балконов / лоджий", "Площадь без балконов / лоджий",
+    "Особенности квартир", "Цена м2 в год", "Цена кв.м, руб", "Стоимость кв.м по акции",
+    "Тип гаража", "Стоимость по акции", "Вход", "Планировка", "Тип парковки",
+    "Доп.акции", "Акция ипотека", "Цена кв. м ипотека", "Стоимость ипотека",
+    "Стоимость предчистовой", "Стоимость чистовой", "Цена м с предчистовой",
+    "Цена м с чистовой", "В подарок", "отделка", "Статус", "Адрес дома",
+    "Дата бронирования", "Дата продажи", "Id сделки", "Дата окончания временной брони",
+]
 
 
 def _now() -> str:
@@ -869,6 +898,69 @@ def render_yandex_empty(
     return data, 0, []
 
 
+def render_csv(
+    target_settings: dict[str, Any],
+    units: list[dict[str, Any]],
+    prices: dict[int, list[dict[str, Any]]],
+    photos: dict[int, list[dict[str, Any]]],
+    videos: dict[int, list[dict[str, Any]]],
+    *,
+    min_objects: int = 1,
+    image_base_url: str | None = None,
+    image_root: str | Path | None = None,
+) -> tuple[bytes, int, list[dict[str, Any]]]:
+    """CSV-таблица в формате выгрузки подрядчика (103 колонки).
+
+    Сырые значения хранятся в units.source_csv; актуальные ключевые поля
+    (ID, цена, площадь, этаж, комнатность, тип комнат, статус, видео)
+    перезаписываются из БД. Строки с объектами без изображения не попадают.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(CSV_COLUMNS)
+    skipped: list[dict[str, Any]] = []
+    count = 0
+    for unit in units:
+        unit_id = unit.get("id")
+        label = f"кв. {_s(unit.get('apartment_number'))}"
+        try:
+            if _status_value(unit, target_settings) in {"exclude", "excluded"}:
+                raise FeedSkip(f"{label}: статус исключён")
+            if target_settings.get("require_media") and not _usable_photos(
+                photos.get(unit_id, []), image_base_url, image_root
+            ):
+                raise FeedSkip(f"{label}: нет изображений")
+            row = dict(unit.get("source_csv") or {})
+            price = _price(unit, prices.get(unit_id, []))
+            area = _decimal(unit.get("area_total"))
+            status = _s(unit.get("status"))
+            video = _first_video_url(videos.get(unit_id, []), target_settings)
+            updates = {
+                "ID помещения": _s(unit.get("external_id")),
+                "Номер помещения": _s(unit.get("apartment_number")),
+                "Цена": _fmt(price) if price is not None else row.get("Цена", ""),
+                "Описание": _s(unit.get("description")) or row.get("Описание", ""),
+                "Этаж": _fmt(unit.get("floor")) or row.get("Этаж", ""),
+                "Площадь, м2": _fmt(area) if area is not None else row.get("Площадь, м2", ""),
+                "Кол-во комнат": _fmt(unit.get("rooms")) or row.get("Кол-во комнат", ""),
+                "Тип комнат": _s(unit.get("room_type")) or row.get("Тип комнат", ""),
+                "Статус": "Свободно" if status == "free" else row.get("Статус", ""),
+                "YouTube ссылка": video or row.get("YouTube ссылка", ""),
+                "Площадь без балконов / лоджий": _fmt(unit.get("area_without_balcony")) or row.get("Площадь без балконов / лоджий", ""),
+            }
+            row.update(updates)
+            writer.writerow(["" if row.get(column) is None else row.get(column) for column in CSV_COLUMNS])
+            count += 1
+        except FeedSkip as exc:
+            skipped.append(_common_skip(unit, str(exc)))
+            log.warning("csv skip %s", exc)
+    if count < min_objects:
+        reasons = "; ".join(item["reason"] for item in skipped[:10])
+        raise FeedBuildError(f"CSV: строк {count}, минимум {min_objects}; причины: {reasons}")
+    data = buffer.getvalue().encode("utf-8-sig")
+    return data, count, skipped
+
+
 def render_platform_feed(
     target_code: str,
     target_settings: dict[str, Any],
@@ -910,6 +1002,10 @@ def render_platform_feed(
         )
     if target_code == "domclick_ready":
         return render_yandex_empty(
+            target_settings, units, prices, photos, videos, **common,
+        )
+    if target_code == "csv":
+        return render_csv(
             target_settings, units, prices, photos, videos, **common,
         )
     raise FeedBuildError(f"для цели {target_code!r} нет рендерера")
